@@ -14,6 +14,7 @@ type BgLocationListener = (lat: number, lon: number) => void;
 let activeBgLocationListener: BgLocationListener | null = null;
 let lastNotifKey = '';
 let liveChannelConfigured = false;
+let androidForegroundServiceActive = false;
 
 // Top-level TaskManager definition (required by Expo for Android Foreground Service & iOS background location)
 if (
@@ -57,9 +58,29 @@ async function ensureLiveStatusChannel(): Promise<void> {
   }
 }
 
+function buildLocationTaskOptions(
+  notificationTitle: string,
+  notificationBody: string
+): Location.LocationTaskOptions {
+  return {
+    accuracy: Location.Accuracy.BestForNavigation,
+    timeInterval: 3000,
+    distanceInterval: 5,
+    showsBackgroundLocationIndicator: true,
+    pausesUpdatesAutomatically: false,
+    foregroundService: {
+      notificationTitle,
+      notificationBody,
+      notificationColor: '#0A84FF',
+      killServiceOnDestroy: false,
+    },
+  };
+}
+
 /**
- * Displays / updates a persistent Live-Activity-like tracking notification in-place
- * (silent updates so it never buzzes on every GPS tick).
+ * Displays / updates a single persistent Live-Activity-like tracking notification in-place.
+ * On Android, when the Location Foreground Service is active, updates that single foreground
+ * service notification directly instead of posting a second duplicate notification.
  */
 export async function updateLiveTrackingNotification(
   title: string,
@@ -69,6 +90,19 @@ export async function updateLiveTrackingNotification(
   const key = `${title}||${body}`;
   if (key === lastNotifKey) return;
   lastNotifKey = key;
+
+  // On Android, update the single Foreground Service notification in-place (no duplicate!)
+  if (Platform.OS === 'android' && androidForegroundServiceActive) {
+    try {
+      await Location.startLocationUpdatesAsync(
+        KAL_NAV_LOCATION_TASK,
+        buildLocationTaskOptions(title, body)
+      );
+    } catch {
+      // Ignore if Android restricts foreground service restart while backgrounded
+    }
+    return;
+  }
 
   try {
     await ensureLiveStatusChannel();
@@ -109,7 +143,7 @@ export async function dismissLiveTrackingNotification(): Promise<void> {
 
 /**
  * Starts Android Foreground Service (prevents OS from killing the app during active navigation)
- * + keeps device awake + displays the Live-Activity-like tracking notification.
+ * + keeps device awake + displays ONE Live-Activity-like tracking notification.
  */
 export async function startActiveNavProtection(
   notificationTitle: string,
@@ -129,33 +163,38 @@ export async function startActiveNavProtection(
     // Ignore
   }
 
-  // 2. Show initial Live-Activity-like persistent tracking notification
-  await updateLiveTrackingNotification(notificationTitle, notificationBody);
-
-  // 3. Start OS-level Foreground Service location updates (keeps process alive in background / screen-off)
-  if (Platform.OS === 'web') return;
-  try {
-    const started = await Location.hasStartedLocationUpdatesAsync(
-      KAL_NAV_LOCATION_TASK
-    );
-    if (started) {
-      await Location.stopLocationUpdatesAsync(KAL_NAV_LOCATION_TASK);
+  // 2. Start OS-level Foreground Service location updates first (Android uses its own single notification)
+  let fgStarted = false;
+  if (Platform.OS !== 'web') {
+    try {
+      const started = await Location.hasStartedLocationUpdatesAsync(
+        KAL_NAV_LOCATION_TASK
+      );
+      if (started) {
+        await Location.stopLocationUpdatesAsync(KAL_NAV_LOCATION_TASK);
+      }
+      await Location.startLocationUpdatesAsync(
+        KAL_NAV_LOCATION_TASK,
+        buildLocationTaskOptions(notificationTitle, notificationBody)
+      );
+      fgStarted = true;
+    } catch {
+      // Gracefully fall back to foreground watchPositionAsync + sticky notification (e.g. Expo Go)
     }
-    await Location.startLocationUpdatesAsync(KAL_NAV_LOCATION_TASK, {
-      accuracy: Location.Accuracy.BestForNavigation,
-      timeInterval: 3000,
-      distanceInterval: 5,
-      showsBackgroundLocationIndicator: true,
-      pausesUpdatesAutomatically: false,
-      foregroundService: {
-        notificationTitle,
-        notificationBody,
-        notificationColor: '#0A84FF',
-        killServiceOnDestroy: false,
-      },
-    });
-  } catch {
-    // Gracefully fall back to foreground watchPositionAsync (e.g. in Expo Go or if background service denied)
+  }
+
+  if (Platform.OS === 'android' && fgStarted) {
+    androidForegroundServiceActive = true;
+    lastNotifKey = `${notificationTitle}||${notificationBody}`;
+    // Ensure no leftover secondary sticky notification is hanging around
+    try {
+      await Notifications.dismissNotificationAsync(LIVE_STATUS_NOTIF_ID);
+    } catch {
+      // Ignore
+    }
+  } else {
+    androidForegroundServiceActive = false;
+    await updateLiveTrackingNotification(notificationTitle, notificationBody);
   }
 }
 
@@ -164,6 +203,7 @@ export async function startActiveNavProtection(
  */
 export async function stopActiveNavProtection(): Promise<void> {
   activeBgLocationListener = null;
+  androidForegroundServiceActive = false;
 
   try {
     if (typeof KeepAwake.deactivateKeepAwake === 'function') {
