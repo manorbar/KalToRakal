@@ -114,6 +114,11 @@ export interface Translations {
   walkNavShowSteps: string;
   walkNavHideSteps: string;
   walkNavRecalculating: string;
+  liveActivityTitle: string;
+  liveActivitySubtitle: string;
+  liveActivityPromotedReady: string;
+  liveActivityEnablePromotedBtn: string;
+  liveActivityToggleLabel: string;
 }
 
 export const STRINGS: Record<Language, Translations> = {
@@ -231,6 +236,11 @@ export const STRINGS: Record<Language, Translations> = {
     walkNavShowSteps: 'הצג {s} שלבי הליכה',
     walkNavHideSteps: 'הסתר שלבי הליכה',
     walkNavRecalculating: 'מחשב מסלול מחדש...',
+    liveActivityTitle: 'פעילות חיה (Android Live Updates)',
+    liveActivitySubtitle: 'פס התקדמות חי ושבב בשורת המצב ומסך הנעילה',
+    liveActivityPromotedReady: 'פעיל במסך הנעילה ושורת המצב',
+    liveActivityEnablePromotedBtn: 'אפשר עדכונים חיים בהגדרות',
+    liveActivityToggleLabel: 'פעילות חיה',
   },
   en: {
     appTitle: 'KalToRakal',
@@ -346,6 +356,11 @@ export const STRINGS: Record<Language, Translations> = {
     walkNavShowSteps: 'Show {s} walking steps',
     walkNavHideSteps: 'Hide walking steps',
     walkNavRecalculating: 'Recalculating route...',
+    liveActivityTitle: 'Live Activity (Android Live Updates)',
+    liveActivitySubtitle: 'Live progress bar & status-bar chip on lock screen',
+    liveActivityPromotedReady: 'Active in status bar & lock screen',
+    liveActivityEnablePromotedBtn: 'Enable Live Updates in Settings',
+    liveActivityToggleLabel: 'Live Activity',
   },
 };
 

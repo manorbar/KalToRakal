@@ -7,7 +7,6 @@ import {
   ScrollView,
   TouchableOpacity,
   ActivityIndicator,
-  StatusBar,
   Platform,
   Linking,
   Modal,
@@ -18,6 +17,8 @@ import {
   BackHandler,
   I18nManager,
   KeyboardAvoidingView,
+  Switch,
+  AppState,
   useWindowDimensions,
 } from 'react-native';
 import {
@@ -78,6 +79,13 @@ import {
   stopActiveNavProtection,
   updateLiveTrackingNotification,
 } from './src/services/backgroundNavigation';
+import {
+  AndroidLiveActivityCapabilities,
+  getAndroidLiveActivityCapabilities,
+  getAndroidLiveActivityEnabled,
+  openAndroidLiveActivitySettings,
+  setAndroidLiveActivityEnabled,
+} from './src/services/androidLiveActivity';
 
 Notifications.setNotificationHandler({
   handleNotification: async () => ({
@@ -245,6 +253,12 @@ function MainApp() {
   const [isTrackingRide, setIsTrackingRide] = useState<boolean>(false);
   const isTrackingRideRef = useRef(isTrackingRide);
   isTrackingRideRef.current = isTrackingRide;
+
+  // Android Live Activity (Android 16/17 Live Updates) Preference & Capabilities
+  const [androidLiveActivityOn, setAndroidLiveActivityOn] =
+    useState<boolean>(IS_ANDROID);
+  const [liveActivityCaps, setLiveActivityCaps] =
+    useState<AndroidLiveActivityCapabilities | null>(null);
   const [liveUserCoords, setLiveUserCoords] = useState<{
     lat: number;
     lon: number;
@@ -700,7 +714,25 @@ function MainApp() {
               '{m}',
               String(prog.distanceToNextTurnMeters)
             )}`;
-        return { title, body };
+        const totalM = Math.max(10, r.distanceMeters || 100);
+        const walkedM = prog.arrived
+          ? totalM
+          : Math.max(0, totalM - prog.remainingDistanceMeters);
+        const shortChipText = prog.arrived
+          ? '✓'
+          : prog.remainingDistanceMeters >= 1000
+          ? `${(prog.remainingDistanceMeters / 1000).toFixed(1)}k`
+          : `${prog.remainingDistanceMeters}m`;
+        return {
+          title,
+          body,
+          meta: {
+            shortChipText,
+            progress: walkedM,
+            maxProgress: totalM,
+            accentHex: '#30D158',
+          },
+        };
       };
 
       const processWalkLocation = async (lat: number, lon: number) => {
@@ -734,7 +766,7 @@ function MainApp() {
           current.destNameHe,
           current.destNameEn
         );
-        updateLiveTrackingNotification(notif.title, notif.body);
+        updateLiveTrackingNotification(notif.title, notif.body, notif.meta);
 
         if (current.followUser && mapRef.current) {
           mapRef.current.animateToRegion(
@@ -792,7 +824,8 @@ function MainApp() {
         initNotif.body,
         (bgLat, bgLon) => {
           processWalkLocation(bgLat, bgLon);
-        }
+        },
+        initNotif.meta
       );
 
       try {
@@ -841,10 +874,39 @@ function MainApp() {
     };
   }, [stopAllTracking]);
 
-  // Android Hardware Back Button handler: stop walk nav, close Active Journey, or collapse expanded sheet instead of exiting app
+  // Load Android Live Activity preference & capabilities (refresh when returning from Android Settings)
+  useEffect(() => {
+    if (!IS_ANDROID) return;
+    let active = true;
+    const refreshLiveActivity = async () => {
+      const [enabled, caps] = await Promise.all([
+        getAndroidLiveActivityEnabled(),
+        getAndroidLiveActivityCapabilities(),
+      ]);
+      if (!active) return;
+      setAndroidLiveActivityOn(enabled);
+      setLiveActivityCaps(caps);
+    };
+    refreshLiveActivity();
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') {
+        refreshLiveActivity();
+      }
+    });
+    return () => {
+      active = false;
+      sub.remove();
+    };
+  }, []);
+
+  // Android Hardware Back Button handler: close picker, stop walk nav, close Active Journey, or collapse expanded sheet
   useEffect(() => {
     if (!IS_ANDROID) return;
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (showTimePicker) {
+        setShowTimePicker(false);
+        return true;
+      }
       if (activeWalkNav) {
         stopWalkNav();
         return true;
@@ -862,6 +924,7 @@ function MainApp() {
     });
     return () => sub.remove();
   }, [
+    showTimePicker,
     activeWalkNav,
     stopWalkNav,
     selectedJourney,
@@ -925,7 +988,18 @@ function MainApp() {
                 '{s}',
                 String(stopsRemaining)
               )} • ${t.nextStopStatus}: ${nextStopLabel}`;
-        updateLiveTrackingNotification(liveTitle, liveBody);
+        const totalStops = Math.max(1, stops.length);
+        const completedStops = Math.max(0, Math.min(totalStops, closestIdx + 1));
+        const busChip =
+          stopsRemaining === 0
+            ? `${bus.lineName} • !`
+            : `${bus.lineName}•${stopsRemaining}`;
+        updateLiveTrackingNotification(liveTitle, liveBody, {
+          shortChipText: busChip,
+          progress: completedStops,
+          maxProgress: totalStops,
+          accentHex: stopsRemaining <= 1 ? '#FF453A' : '#0A84FF',
+        });
 
         const distToAlight = haversineMeters(
           lat,
@@ -995,9 +1069,17 @@ function MainApp() {
         );
         const remMeters = Math.round(distToDankal);
         const remMin = Math.max(1, Math.round(remMeters / 80));
+        const totalWalkM = Math.max(50, rec.walkMeters || 500);
+        const walkedM = Math.max(0, totalWalkM - remMeters);
         updateLiveTrackingNotification(
           isRTL ? `🚶 לדנקל ${stName}` : `🚶 To Dankal ${stName}`,
-          `${remMeters}${t.metersUnit} (~${remMin} ${t.minUnit})`
+          `${remMeters}${t.metersUnit} (~${remMin} ${t.minUnit})`,
+          {
+            shortChipText: remMeters >= 1000 ? `${(remMeters / 1000).toFixed(1)}k` : `${remMeters}m`,
+            progress: walkedM,
+            maxProgress: totalWalkM,
+            accentHex: '#30D158',
+          }
         );
         if (distToDankal <= 90 && !firedAlertsRef.current.doneFired) {
           firedAlertsRef.current.doneFired = true;
@@ -1109,13 +1191,32 @@ function MainApp() {
             }`
           : t.trackingActiveBanner;
 
+      const initMeta =
+        journeySnapshot.mode === 'bus' && journeySnapshot.busOption
+          ? {
+              shortChipText: `${journeySnapshot.busOption.lineName}•${journeySnapshot.busOption.intermediateStops.length}`,
+              progress: 0,
+              maxProgress: Math.max(
+                1,
+                journeySnapshot.busOption.intermediateStops.length
+              ),
+              accentHex: '#0A84FF',
+            }
+          : {
+              shortChipText: `${rec.walkMinutes}m`,
+              progress: 0,
+              maxProgress: Math.max(50, rec.walkMeters || 500),
+              accentHex: '#30D158',
+            };
+
       startActiveNavProtection(
         initTrackTitle,
         initTrackBody,
         (bgLat, bgLon) => {
           if (trackingSessionIdRef.current !== mySessionId) return;
           evaluateRouteProgressRef.current(bgLat, bgLon, journeySnapshot);
-        }
+        },
+        initMeta
       );
       setShowIntermediateStops(true);
     } catch {
@@ -1807,8 +1908,24 @@ function MainApp() {
         style={styles.map}
         userInterfaceStyle="dark"
         showsUserLocation={true}
+        showsMyLocationButton={false}
         showsCompass={false}
         showsScale={false}
+        toolbarEnabled={false}
+        moveOnMarkerPress={false}
+        mapPadding={
+          IS_ANDROID
+            ? {
+                top: Math.round(topOverlayBottomY),
+                bottom:
+                  sheetSnap === 'collapsed'
+                    ? sheetCollapsedHeight
+                    : sheetDefaultHeight,
+                left: 0,
+                right: 0,
+              }
+            : undefined
+        }
         onLongPress={handleMapLongPress}
         onPanDrag={() => {
           if (activeWalkNavRef.current?.followUser) {
@@ -2328,6 +2445,9 @@ function MainApp() {
             </AdaptivePressable>
 
             <AdaptivePressable
+              accessibilityRole="button"
+              accessibilityLabel={t.useMyGps}
+              hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
               style={styles.glassCircleIconBtn}
               onPress={() => handleUseMyGps(false)}
             >
@@ -2343,6 +2463,9 @@ function MainApp() {
             </AdaptivePressable>
 
             <AdaptivePressable
+              accessibilityRole="button"
+              accessibilityLabel={lang === 'he' ? 'Switch to English' : 'החלף לעברית'}
+              hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
               style={styles.glassLangBtn}
               onPress={() => {
                 triggerHaptic('selection');
@@ -2589,6 +2712,12 @@ function MainApp() {
               >
                 {/* Clean Single-Line Full-Width Liquid Glass / M3 Expressive Live Tracking Pill */}
                 <AdaptivePressable
+                  accessibilityRole="button"
+                  accessibilityLabel={
+                    isTrackingRide
+                      ? t.stopLiveTrackingBtn
+                      : t.startLiveTrackingBtn
+                  }
                   onPress={
                     isTrackingRide ? stopAllTracking : handleStartLiveTracking
                   }
@@ -2624,6 +2753,98 @@ function MainApp() {
                       : t.startLiveTrackingBtn}
                   </Text>
                 </AdaptivePressable>
+
+                {/* Android Live Activity (Android 16/17 Live Updates) Option Card */}
+                {IS_ANDROID && (
+                  <View style={styles.liveActivityCard}>
+                    <View
+                      style={[
+                        styles.liveActivityTopRow,
+                        { flexDirection: rowDir },
+                      ]}
+                    >
+                      <View style={styles.liveActivityBadgeIcon}>
+                        <Ionicons
+                          name="pulse"
+                          size={16}
+                          color={
+                            androidLiveActivityOn
+                              ? THEME.tertiary
+                              : THEME.onSurfaceVariant
+                          }
+                        />
+                      </View>
+                      <View
+                        style={{
+                          flex: 1,
+                          alignItems: isRTL ? 'flex-end' : 'flex-start',
+                        }}
+                      >
+                        <Text
+                          style={[styles.liveActivityTitle, { textAlign }]}
+                          numberOfLines={1}
+                        >
+                          {t.liveActivityTitle}
+                        </Text>
+                        <Text
+                          style={[styles.liveActivitySub, { textAlign }]}
+                          numberOfLines={2}
+                        >
+                          {androidLiveActivityOn &&
+                          liveActivityCaps?.promotedSupported &&
+                          liveActivityCaps?.canPostPromoted
+                            ? `✓ ${t.liveActivityPromotedReady}`
+                            : t.liveActivitySubtitle}
+                        </Text>
+                      </View>
+                      <Switch
+                        accessibilityRole="switch"
+                        accessibilityLabel={t.liveActivityToggleLabel}
+                        value={androidLiveActivityOn}
+                        onValueChange={async (val) => {
+                          triggerHaptic('selection');
+                          setAndroidLiveActivityOn(val);
+                          await setAndroidLiveActivityEnabled(val);
+                        }}
+                        trackColor={{
+                          false: THEME.outline,
+                          true: THEME.primaryContainer,
+                        }}
+                        thumbColor={
+                          androidLiveActivityOn
+                            ? THEME.primary
+                            : THEME.onSurfaceVariant
+                        }
+                      />
+                    </View>
+
+                    {androidLiveActivityOn &&
+                      liveActivityCaps?.promotedSupported &&
+                      !liveActivityCaps?.canPostPromoted && (
+                        <AdaptivePressable
+                          accessibilityRole="button"
+                          accessibilityLabel={t.liveActivityEnablePromotedBtn}
+                          style={[
+                            styles.liveActivitySettingsBtn,
+                            { flexDirection: rowDir },
+                          ]}
+                          onPress={() => {
+                            triggerHaptic('light');
+                            openAndroidLiveActivitySettings();
+                          }}
+                        >
+                          <Ionicons
+                            name="settings-outline"
+                            size={14}
+                            color={THEME.primary}
+                          />
+                          <Text style={styles.liveActivitySettingsBtnText}>
+                            {t.liveActivityEnablePromotedBtn}
+                          </Text>
+                        </AdaptivePressable>
+                      )}
+                  </View>
+                )}
 
                 {isTrackingRide && (
                   <View
@@ -3410,8 +3631,12 @@ function MainApp() {
                 <View style={[styles.kGroup, { flexDirection: rowDir }]}>
                   <Text style={styles.kTitle}>{t.kStationsLabel}</Text>
                   {[2, 3, 4, 5].map((num) => (
-                    <TouchableOpacity
+                    <AdaptivePressable
                       key={num}
+                      accessibilityRole="button"
+                      accessibilityLabel={`${t.kStationsLabel} ${num}`}
+                      accessibilityState={{ selected: k === num }}
+                      hitSlop={{ top: 8, bottom: 8, left: 6, right: 6 }}
                       style={[styles.kChip, k === num && styles.kChipActive]}
                       onPress={() => {
                         triggerHaptic('selection');
@@ -3426,11 +3651,14 @@ function MainApp() {
                       >
                         {num}
                       </Text>
-                    </TouchableOpacity>
+                    </AdaptivePressable>
                   ))}
                 </View>
 
-                <TouchableOpacity
+                <AdaptivePressable
+                  accessibilityRole="button"
+                  accessibilityLabel={t.refreshLive}
+                  hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
                   style={styles.iconRefreshBtn}
                   onPress={() => {
                     triggerHaptic('light');
@@ -3449,7 +3677,7 @@ function MainApp() {
                   ) : (
                     <Ionicons name="refresh" size={16} color="#F8FAFC" />
                   )}
-                </TouchableOpacity>
+                </AdaptivePressable>
               </View>
 
               {gpsError ? (
@@ -3888,11 +4116,14 @@ function MainApp() {
         >
           <KeyboardAvoidingView
             style={{ flex: 1 }}
-            behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+            behavior={Platform.OS === 'ios' ? 'padding' : undefined}
           >
           <View style={[styles.modalHeader, { flexDirection: rowDir }]}>
             <Text style={styles.modalTitle}>{t.changeOrigin}</Text>
-            <TouchableOpacity
+            <AdaptivePressable
+              accessibilityRole="button"
+              accessibilityLabel={t.done}
+              hitSlop={{ top: 8, bottom: 8, left: 10, right: 10 }}
               onPress={() => {
                 setShowOriginSheet(false);
                 setOriginSearchQuery('');
@@ -3900,7 +4131,7 @@ function MainApp() {
               style={styles.modalDoneBtn}
             >
               <Text style={styles.modalDoneText}>{t.done}</Text>
-            </TouchableOpacity>
+            </AdaptivePressable>
           </View>
 
           {/* Free Text Search Bar */}
@@ -5557,5 +5788,52 @@ const styles = StyleSheet.create({
     color: 'rgba(148, 163, 184, 0.72)',
     fontSize: 11,
     fontWeight: '600',
+  },
+  liveActivityCard: {
+    backgroundColor: THEME.surfaceContainerHigh,
+    borderRadius: 18,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderWidth: 1,
+    borderColor: THEME.outlineVariant,
+    gap: 8,
+  },
+  liveActivityTopRow: {
+    alignItems: 'center',
+    gap: 10,
+  },
+  liveActivityBadgeIcon: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: THEME.surfaceContainerHighest,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  liveActivityTitle: {
+    color: THEME.onSurface,
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  liveActivitySub: {
+    color: THEME.onSurfaceVariant,
+    fontSize: 11,
+    marginTop: 1,
+  },
+  liveActivitySettingsBtn: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    backgroundColor: 'rgba(168, 199, 250, 0.14)',
+    borderWidth: 1,
+    borderColor: 'rgba(168, 199, 250, 0.35)',
+    borderRadius: 12,
+    paddingVertical: 8,
+    paddingHorizontal: 12,
+  },
+  liveActivitySettingsBtnText: {
+    color: THEME.primary,
+    fontSize: 12,
+    fontWeight: '700',
   },
 });

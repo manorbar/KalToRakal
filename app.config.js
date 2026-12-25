@@ -36,6 +36,7 @@ module.exports = () => {
         },
       ],
       './plugins/withWorkManagerProguard',
+      './plugins/withAndroidLiveActivity',
       './plugins/withLocalNotificationsOnly',
       [
         'react-native-maps',

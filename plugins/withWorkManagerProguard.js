@@ -10,6 +10,7 @@ const WORKMANAGER_PROGUARD_RULES = `
 -keep class androidx.work.** { *; }
 -keep class androidx.room.** { *; }
 -keep class androidx.startup.** { *; }
+-keep class il.co.kaltorakal.app.KalLiveActivity** { *; }
 `;
 
 module.exports = function withWorkManagerProguard(config) {
