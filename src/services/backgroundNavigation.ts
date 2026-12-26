@@ -4,7 +4,6 @@ import * as TaskManager from 'expo-task-manager';
 import * as Notifications from 'expo-notifications';
 import * as KeepAwake from 'expo-keep-awake';
 import {
-  getAndroidLiveActivityEnabled,
   hasNativeAndroidLiveActivity,
   startOrUpdateAndroidLiveActivity,
   stopAndroidLiveActivity,
@@ -200,42 +199,39 @@ export async function startActiveNavProtection(
     // Ignore
   }
 
-  // 2. Prefer Native Android 16/17 Live Activity (ProgressStyle + status bar chip + location FGS)
+  // 2. Always use Native Android 16/17 Live Activity (ProgressStyle + status bar chip + location FGS)
   if (Platform.OS === 'android' && hasNativeAndroidLiveActivity()) {
-    const liveActivityEnabled = await getAndroidLiveActivityEnabled();
-    if (liveActivityEnabled) {
-      const ok = await startOrUpdateAndroidLiveActivity({
-        title: notificationTitle,
-        body: notificationBody,
-        shortChipText: meta?.shortChipText,
-        progress: meta?.progress,
-        maxProgress: meta?.maxProgress,
-        accentHex: meta?.accentHex,
-      });
-      if (ok) {
-        androidNativeLiveActivityActive = true;
-        androidForegroundServiceActive = false;
-        lastNotifKey = `${notificationTitle}||${notificationBody}||${meta?.shortChipText ?? ''}||${meta?.progress ?? ''}`;
-        // Ensure no legacy duplicate notification remains
-        await dismissLiveTrackingNotification();
-        lastNotifKey = `${notificationTitle}||${notificationBody}||${meta?.shortChipText ?? ''}||${meta?.progress ?? ''}`;
-        // Start background location task WITHOUT a second foregroundService notification
-        try {
-          const started = await Location.hasStartedLocationUpdatesAsync(
-            KAL_NAV_LOCATION_TASK
-          );
-          if (started) {
-            await Location.stopLocationUpdatesAsync(KAL_NAV_LOCATION_TASK);
-          }
-          await Location.startLocationUpdatesAsync(
-            KAL_NAV_LOCATION_TASK,
-            buildLocationTaskOptions(notificationTitle, notificationBody, false)
-          );
-        } catch {
-          // watchPositionAsync continues running under KalLiveActivityService's location FGS
+    const ok = await startOrUpdateAndroidLiveActivity({
+      title: notificationTitle,
+      body: notificationBody,
+      shortChipText: meta?.shortChipText,
+      progress: meta?.progress,
+      maxProgress: meta?.maxProgress,
+      accentHex: meta?.accentHex,
+    });
+    if (ok) {
+      androidNativeLiveActivityActive = true;
+      androidForegroundServiceActive = false;
+      lastNotifKey = `${notificationTitle}||${notificationBody}||${meta?.shortChipText ?? ''}||${meta?.progress ?? ''}`;
+      // Ensure no legacy duplicate notification remains
+      await dismissLiveTrackingNotification();
+      lastNotifKey = `${notificationTitle}||${notificationBody}||${meta?.shortChipText ?? ''}||${meta?.progress ?? ''}`;
+      // Start background location task WITHOUT a second foregroundService notification
+      try {
+        const started = await Location.hasStartedLocationUpdatesAsync(
+          KAL_NAV_LOCATION_TASK
+        );
+        if (started) {
+          await Location.stopLocationUpdatesAsync(KAL_NAV_LOCATION_TASK);
         }
-        return;
+        await Location.startLocationUpdatesAsync(
+          KAL_NAV_LOCATION_TASK,
+          buildLocationTaskOptions(notificationTitle, notificationBody, false)
+        );
+      } catch {
+        // watchPositionAsync continues running under KalLiveActivityService's location FGS
       }
+      return;
     }
   }
 

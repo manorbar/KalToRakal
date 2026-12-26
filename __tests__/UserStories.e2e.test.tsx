@@ -417,59 +417,65 @@ describe('KalToRakal End-to-End User Stories Validation', () => {
   });
 
   test('US-7: Bus Travel Screen live tracking removes minutes from passed stops and fires Get-Off alerts', async () => {
-    (Location.requestForegroundPermissionsAsync as jest.Mock).mockResolvedValue(
-      { status: 'granted' }
-    );
+    jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
+    jest.setSystemTime(new Date('2026-11-25T07:50:00+02:00'));
+    try {
+      (Location.requestForegroundPermissionsAsync as jest.Mock).mockResolvedValue(
+        { status: 'granted' }
+      );
 
-    const recs = await computeRoutesToNearestDankalStations(
-      32.05742,
-      34.8644,
-      3,
-      'depart_at',
-      new Date('2026-11-25T07:50:00+02:00'),
-      'any'
-    );
-    const shaham = recs.find((r) => r.station.id === 'st_36313')!;
-    const line41 = shaham.liveBusOptions.find((b) => b.lineName === '41')!;
-    expect(line41.intermediateStops.length).toBeGreaterThanOrEqual(3);
+      const recs = await computeRoutesToNearestDankalStations(
+        32.05742,
+        34.8644,
+        3,
+        'depart_at',
+        new Date('2026-11-25T07:50:00+02:00'),
+        'any'
+      );
+      const shaham = recs.find((r) => r.station.id === 'st_36313')!;
+      const line41 = shaham.liveBusOptions.find((b) => b.lineName === '41')!;
+      expect(line41.intermediateStops.length).toBeGreaterThanOrEqual(3);
 
-    await render(<App />);
+      await render(<App />);
 
-    // Switch to Depart At so scheduled GTFS buses are always available regardless of clock time
-    await fireEvent.press(screen.getByText('שעת יציאה'));
+      // Switch to Depart At so scheduled GTFS buses are always available
+      await fireEvent.press(screen.getByText('שעת יציאה'));
 
-    // Find any feeder bus card and open its Travel Screen
-    const busHints = await waitFor(() =>
-      screen.getAllByText(/לחץ לפירוט מסלול ומעקב חי/)
-    );
-    await fireEvent.press(busHints[0]);
+      // Find any feeder bus card and open its Travel Screen
+      const busHints = await waitFor(() =>
+        screen.getAllByText(/לחץ לפירוט מסלול ומעקב חי/)
+      );
+      await fireEvent.press(busHints[0]);
 
-    const startTrackBtn = await waitFor(() =>
-      screen.getByText('הפעל מעקב חי והתראת ירידה')
-    );
-    await fireEvent.press(startTrackBtn);
+      const startTrackBtn = await waitFor(() =>
+        screen.getByText('הפעל מעקב חי והתראת ירידה')
+      );
+      await fireEvent.press(startTrackBtn);
 
-    await waitFor(() => {
-      expect(mockLocationCallbacks.length).toBeGreaterThan(0);
-    });
-
-    // Move GPS onto a later stop along the route so earlier stops become passed
-    const latestCb = mockLocationCallbacks[mockLocationCallbacks.length - 1];
-    const targetStop =
-      line41.intermediateStops[
-        Math.min(3, line41.intermediateStops.length - 1)
-      ];
-
-    await act(async () => {
-      latestCb({
-        coords: { latitude: targetStop.lat, longitude: targetStop.lon },
+      await waitFor(() => {
+        expect(mockLocationCallbacks.length).toBeGreaterThan(0);
       });
-    });
 
-    // Verify "✓ עברנו" is shown for passed stops (no minutes on past stations)
-    await waitFor(() => {
-      expect(screen.getAllByText(/✓ עברנו/).length).toBeGreaterThan(0);
-    });
+      // Move GPS onto a later stop along the route so earlier stops become passed
+      const latestCb = mockLocationCallbacks[mockLocationCallbacks.length - 1];
+      const targetStop =
+        line41.intermediateStops[
+          Math.min(3, line41.intermediateStops.length - 1)
+        ];
+
+      await act(async () => {
+        latestCb({
+          coords: { latitude: targetStop.lat, longitude: targetStop.lon },
+        });
+      });
+
+      // Verify "✓ עברנו" is shown for passed stops (no minutes on past stations)
+      await waitFor(() => {
+        expect(screen.getAllByText(/✓ עברנו/).length).toBeGreaterThan(0);
+      });
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   test('US-8: In-App Walking Navigation renders Turn-by-Turn HUD and cleans up watcher on End Nav', async () => {

@@ -17,8 +17,6 @@ import {
   BackHandler,
   I18nManager,
   KeyboardAvoidingView,
-  Switch,
-  AppState,
   useWindowDimensions,
 } from 'react-native';
 import {
@@ -79,13 +77,6 @@ import {
   stopActiveNavProtection,
   updateLiveTrackingNotification,
 } from './src/services/backgroundNavigation';
-import {
-  AndroidLiveActivityCapabilities,
-  getAndroidLiveActivityCapabilities,
-  getAndroidLiveActivityEnabled,
-  openAndroidLiveActivitySettings,
-  setAndroidLiveActivityEnabled,
-} from './src/services/androidLiveActivity';
 
 Notifications.setNotificationHandler({
   handleNotification: async () => ({
@@ -253,12 +244,6 @@ function MainApp() {
   const [isTrackingRide, setIsTrackingRide] = useState<boolean>(false);
   const isTrackingRideRef = useRef(isTrackingRide);
   isTrackingRideRef.current = isTrackingRide;
-
-  // Android Live Activity (Android 16/17 Live Updates) Preference & Capabilities
-  const [androidLiveActivityOn, setAndroidLiveActivityOn] =
-    useState<boolean>(IS_ANDROID);
-  const [liveActivityCaps, setLiveActivityCaps] =
-    useState<AndroidLiveActivityCapabilities | null>(null);
   const [liveUserCoords, setLiveUserCoords] = useState<{
     lat: number;
     lon: number;
@@ -873,31 +858,6 @@ function MainApp() {
       stopAllTracking();
     };
   }, [stopAllTracking]);
-
-  // Load Android Live Activity preference & capabilities (refresh when returning from Android Settings)
-  useEffect(() => {
-    if (!IS_ANDROID) return;
-    let active = true;
-    const refreshLiveActivity = async () => {
-      const [enabled, caps] = await Promise.all([
-        getAndroidLiveActivityEnabled(),
-        getAndroidLiveActivityCapabilities(),
-      ]);
-      if (!active) return;
-      setAndroidLiveActivityOn(enabled);
-      setLiveActivityCaps(caps);
-    };
-    refreshLiveActivity();
-    const sub = AppState.addEventListener('change', (state) => {
-      if (state === 'active') {
-        refreshLiveActivity();
-      }
-    });
-    return () => {
-      active = false;
-      sub.remove();
-    };
-  }, []);
 
   // Android Hardware Back Button handler: close picker, stop walk nav, close Active Journey, or collapse expanded sheet
   useEffect(() => {
@@ -2753,98 +2713,6 @@ function MainApp() {
                       : t.startLiveTrackingBtn}
                   </Text>
                 </AdaptivePressable>
-
-                {/* Android Live Activity (Android 16/17 Live Updates) Option Card */}
-                {IS_ANDROID && (
-                  <View style={styles.liveActivityCard}>
-                    <View
-                      style={[
-                        styles.liveActivityTopRow,
-                        { flexDirection: rowDir },
-                      ]}
-                    >
-                      <View style={styles.liveActivityBadgeIcon}>
-                        <Ionicons
-                          name="pulse"
-                          size={16}
-                          color={
-                            androidLiveActivityOn
-                              ? THEME.tertiary
-                              : THEME.onSurfaceVariant
-                          }
-                        />
-                      </View>
-                      <View
-                        style={{
-                          flex: 1,
-                          alignItems: isRTL ? 'flex-end' : 'flex-start',
-                        }}
-                      >
-                        <Text
-                          style={[styles.liveActivityTitle, { textAlign }]}
-                          numberOfLines={1}
-                        >
-                          {t.liveActivityTitle}
-                        </Text>
-                        <Text
-                          style={[styles.liveActivitySub, { textAlign }]}
-                          numberOfLines={2}
-                        >
-                          {androidLiveActivityOn &&
-                          liveActivityCaps?.promotedSupported &&
-                          liveActivityCaps?.canPostPromoted
-                            ? `✓ ${t.liveActivityPromotedReady}`
-                            : t.liveActivitySubtitle}
-                        </Text>
-                      </View>
-                      <Switch
-                        accessibilityRole="switch"
-                        accessibilityLabel={t.liveActivityToggleLabel}
-                        value={androidLiveActivityOn}
-                        onValueChange={async (val) => {
-                          triggerHaptic('selection');
-                          setAndroidLiveActivityOn(val);
-                          await setAndroidLiveActivityEnabled(val);
-                        }}
-                        trackColor={{
-                          false: THEME.outline,
-                          true: THEME.primaryContainer,
-                        }}
-                        thumbColor={
-                          androidLiveActivityOn
-                            ? THEME.primary
-                            : THEME.onSurfaceVariant
-                        }
-                      />
-                    </View>
-
-                    {androidLiveActivityOn &&
-                      liveActivityCaps?.promotedSupported &&
-                      !liveActivityCaps?.canPostPromoted && (
-                        <AdaptivePressable
-                          accessibilityRole="button"
-                          accessibilityLabel={t.liveActivityEnablePromotedBtn}
-                          style={[
-                            styles.liveActivitySettingsBtn,
-                            { flexDirection: rowDir },
-                          ]}
-                          onPress={() => {
-                            triggerHaptic('light');
-                            openAndroidLiveActivitySettings();
-                          }}
-                        >
-                          <Ionicons
-                            name="settings-outline"
-                            size={14}
-                            color={THEME.primary}
-                          />
-                          <Text style={styles.liveActivitySettingsBtnText}>
-                            {t.liveActivityEnablePromotedBtn}
-                          </Text>
-                        </AdaptivePressable>
-                      )}
-                  </View>
-                )}
 
                 {isTrackingRide && (
                   <View
@@ -5788,52 +5656,5 @@ const styles = StyleSheet.create({
     color: 'rgba(148, 163, 184, 0.72)',
     fontSize: 11,
     fontWeight: '600',
-  },
-  liveActivityCard: {
-    backgroundColor: THEME.surfaceContainerHigh,
-    borderRadius: 18,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    borderWidth: 1,
-    borderColor: THEME.outlineVariant,
-    gap: 8,
-  },
-  liveActivityTopRow: {
-    alignItems: 'center',
-    gap: 10,
-  },
-  liveActivityBadgeIcon: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
-    backgroundColor: THEME.surfaceContainerHighest,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  liveActivityTitle: {
-    color: THEME.onSurface,
-    fontSize: 13,
-    fontWeight: '800',
-  },
-  liveActivitySub: {
-    color: THEME.onSurfaceVariant,
-    fontSize: 11,
-    marginTop: 1,
-  },
-  liveActivitySettingsBtn: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    backgroundColor: 'rgba(168, 199, 250, 0.14)',
-    borderWidth: 1,
-    borderColor: 'rgba(168, 199, 250, 0.35)',
-    borderRadius: 12,
-    paddingVertical: 8,
-    paddingHorizontal: 12,
-  },
-  liveActivitySettingsBtnText: {
-    color: THEME.primary,
-    fontSize: 12,
-    fontWeight: '700',
   },
 });
