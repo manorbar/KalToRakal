@@ -492,10 +492,10 @@ export async function computeRoutesToNearestDankalStations(
       const alightStop = activeDataset.stops[m.alightStopId];
       if (!originStop || !alightStop) continue;
 
-      const walkToBusMinutes = Math.max(
-        1,
-        Math.round((m.walkToBusMeters * 1.25) / 80)
-      );
+      const walkToBusMinutes =
+        m.walkToBusMeters <= 45
+          ? 0
+          : Math.max(1, Math.round((m.walkToBusMeters * 1.25) / 80));
       const walkFromBusMinutes = Math.max(
         1,
         Math.round((m.walkFromBusMeters * 1.2) / 80)
@@ -527,13 +527,15 @@ export async function computeRoutesToNearestDankalStations(
           const etaDate = new Date(v.eta.replace(' ', 'T'));
           if (Number.isNaN(etaDate.getTime())) continue;
 
-          const waitMinRaw = Math.round(
-            (etaDate.getTime() - effectiveDate.getTime()) / 60000
-          );
-          const minCatchableWait = Math.max(
-            0,
-            Math.floor(walkToBusMinutes * 0.65)
-          );
+          const waitSeconds =
+            (etaDate.getTime() - effectiveDate.getTime()) / 1000;
+          // SIRI truncates ETAs to :00 seconds and keeps approaching buses listed while
+          // at lights/boarding; give a 90s grace window so "arriving now" buses aren't dropped!
+          if (waitSeconds < -90 || waitSeconds > 45 * 60) continue;
+
+          const waitMinRaw = waitSeconds < 45 ? 0 : Math.round(waitSeconds / 60);
+          // Allow catching buses arriving soon with a brisk walk/jog (up to 3m tighter than casual walk)
+          const minCatchableWait = Math.max(0, walkToBusMinutes - 3);
           if (waitMinRaw < minCatchableWait || waitMinRaw > 45) continue;
 
           const waitMinutes = Math.max(0, waitMinRaw);
@@ -635,10 +637,8 @@ export async function computeRoutesToNearestDankalStations(
             if (earlyMargin < 0 || earlyMargin > 45) continue;
           } else {
             const waitMin = busAtOriginMin - refTarget;
-            const minCatchableWait = Math.max(
-              0,
-              Math.floor(walkToBusMinutes * 0.65)
-            );
+            const minCatchableWait =
+              walkToBusMinutes <= 2 ? -1 : Math.max(0, walkToBusMinutes - 2);
             if (waitMin < minCatchableWait || waitMin > 45) continue;
           }
 

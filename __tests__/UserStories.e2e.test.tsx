@@ -584,4 +584,69 @@ describe('KalToRakal End-to-End User Stories Validation', () => {
     }
     spyBack.mockRestore();
   });
+
+  test('US-11: Live SIRI buses arriving NOW (including :00-truncated ETAs up to 90s ago or 3m walk away) are kept instead of dropped', async () => {
+    jest.useFakeTimers({
+      doNotFake: ['nextTick', 'setImmediate', 'setTimeout', 'clearTimeout'],
+    });
+    // Current phone clock is 08:46:45; SIRI reports 08:46:00 (-45s ago, still approaching/boarding)
+    jest.setSystemTime(new Date('2026-11-25T08:46:45+02:00'));
+
+    const prevImpl = mockFetch.getMockImplementation();
+    mockFetch.mockImplementation(async (url: string) => {
+      if (url.includes('curlbus.app/38115')) {
+        return {
+          ok: true,
+          json: async () => ({
+            visits: {
+              '38115': [
+                {
+                  line_name: '41',
+                  route_id: '2453',
+                  operator_id: '5',
+                  eta: '2026-11-25 08:46:00+02:00',
+                },
+                {
+                  line_name: '77',
+                  route_id: '17954',
+                  operator_id: '15',
+                  eta: '2026-11-25 08:43:00+02:00', // >90s ago -> already departed, should be dropped
+                },
+              ],
+            },
+          }),
+        };
+      }
+      return prevImpl ? prevImpl(url) : { ok: true, json: async () => ({ visits: {} }) };
+    });
+
+    try {
+      // User ~180m (~3 min walk) from stop 38115
+      const recs = await computeRoutesToNearestDankalStations(
+        32.056,
+        34.8644,
+        3,
+        'now',
+        new Date('2026-11-25T08:46:45+02:00'),
+        'any'
+      );
+      const shaham = recs.find((r) => r.station.id === 'st_36313');
+      expect(shaham).toBeTruthy();
+
+      const line41 = shaham!.liveBusOptions.find((b) => b.lineName === '41');
+      expect(line41).toBeTruthy();
+      expect(line41!.isRealtime).toBe(true);
+      expect(line41!.waitMinutes).toBe(0);
+      expect(line41!.urgency).toBe('brisk');
+
+      // Line 77 from 08:43 (-225s ago) must NOT appear as live realtime 08:43
+      const stale77 = shaham!.liveBusOptions.find(
+        (b) => b.lineName === '77' && b.etaFormatted === '08:43'
+      );
+      expect(stale77).toBeUndefined();
+    } finally {
+      if (prevImpl) mockFetch.mockImplementation(prevImpl);
+      jest.useRealTimers();
+    }
+  });
 });
